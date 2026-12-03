@@ -15,15 +15,16 @@ services:
     ports: ["8025:8025", "1025:1025"]
   migrate:
     build: .
-    command: ["alembic", "upgrade", "head"]
+    command: ["true"]
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in environment}
     depends_on:
       db: { condition: service_healthy }
   api:
     build: .
-    ports: ["8000:8000"]
+    ports: ["8000:8080"]
     environment:
+      PORT: "8080"
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in environment}
       REDIS_URL: redis://redis:6379/0
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in environment}
@@ -66,6 +67,14 @@ services:
       PYTHONPATH: .
       TEST_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-reminders}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environment}@test-db/reminders_test
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in environment}
+    depends_on:
+      test-db: { condition: service_healthy }
+  test-migrate:
+    build: .
+    profiles: ["test"]
+    command: ["true"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-reminders}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environment}@test-db/reminders_test
     depends_on:
       test-db: { condition: service_healthy }
 volumes:

@@ -6,8 +6,9 @@ COPY app app
 COPY tests tests
 COPY migrations migrations
 COPY alembic.ini .
+COPY entrypoint.sh .
 RUN groupadd --system reminder && useradd --system --gid reminder --home-dir /srv reminder \
-    && chown -R reminder:reminder /srv
+    && chmod 755 /srv/entrypoint.sh && chown -R reminder:reminder /srv
 USER reminder
-EXPOSE 8000
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+EXPOSE 8080
+ENTRYPOINT ["/srv/entrypoint.sh"]

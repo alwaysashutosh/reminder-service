@@ -9,8 +9,10 @@ depends_on = None
 
 
 def upgrade():
-    op.alter_column("reminders", "amount_minor", type_=sa.BigInteger(), existing_type=sa.Integer())
+    with op.batch_alter_table("reminders") as batch:
+        batch.alter_column("amount_minor", type_=sa.BigInteger(), existing_type=sa.Integer())
 
 
 def downgrade():
-    op.alter_column("reminders", "amount_minor", type_=sa.Integer(), existing_type=sa.BigInteger())
+    with op.batch_alter_table("reminders") as batch:
+        batch.alter_column("amount_minor", type_=sa.Integer(), existing_type=sa.BigInteger())
