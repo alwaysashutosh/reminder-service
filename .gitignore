@@ -5,3 +5,4 @@ __pycache__/
 *.zip
 .ruff_cache/
 .coverage
+DEPLOY.md
