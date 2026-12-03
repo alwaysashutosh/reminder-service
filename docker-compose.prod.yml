@@ -1,0 +1,4 @@
+services:
+  api:
+    environment:
+      SCHEDULER_ENABLED: "0"

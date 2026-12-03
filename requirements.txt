@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+sqlalchemy>=2
+psycopg[binary]
+redis>=5
+alembic>=1.13
+ruff>=0.5
+pytest
+httpx

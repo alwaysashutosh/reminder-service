@@ -1,0 +1,7 @@
+*.db
+__pycache__/
+.pytest_cache/
+.env
+*.zip
+.ruff_cache/
+.coverage
