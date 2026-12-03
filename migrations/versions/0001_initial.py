@@ -22,7 +22,7 @@ def upgrade():
         sa.Column("title", sa.String(100), nullable=False),
         sa.Column("payee_name", sa.String(100)),
         sa.Column("notification_email", sa.String(254)),
-        sa.Column("amount_minor", sa.Integer()),
+        sa.Column("amount_minor", sa.BigInteger()),
         sa.Column("currency", sa.String(3), server_default="INR", nullable=False),
         sa.Column("day_of_month", sa.Integer(), nullable=False),
         sa.Column("remind_time", sa.String(5), nullable=False),

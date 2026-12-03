@@ -30,6 +30,13 @@ def test_create_and_get(c):
     assert c.get(f"/v1/reminders/{r.json()['id']}", headers=H).status_code == 200
 
 
+@pytest.mark.skipif(engine.dialect.name != "postgresql", reason="requires TEST_DATABASE_URL pointing to Postgres")
+def test_postgres_maximum_amount_minor(c):
+    response = c.post("/v1/reminders", json={**BODY, "amount_minor": 10**12}, headers=H)
+    assert response.status_code == 201
+    assert response.json()["amount_minor"] == 10**12
+
+
 def test_validation_errors(c):
     r = c.post("/v1/reminders", json={**BODY, "day_of_month": 32, "remind_time": "25:00", "timezone": "Mars/X"}, headers=H)
     assert r.status_code == 422

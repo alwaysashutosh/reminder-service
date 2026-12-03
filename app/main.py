@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import (DateTime, ForeignKey, Index, Integer, String, UniqueConstraint,
+from sqlalchemy import (BigInteger, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint,
                         create_engine, func, select, text)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -79,7 +79,7 @@ class Reminder(Base):
     title: Mapped[str] = mapped_column(String(100))
     payee_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     notification_email: Mapped[Optional[str]] = mapped_column(String(254), nullable=True)
-    amount_minor: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # paise/cents, never float
+    amount_minor: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)  # paise/cents, never float
     currency: Mapped[str] = mapped_column(String(3), default="INR")
     day_of_month: Mapped[int] = mapped_column(Integer)
     remind_time: Mapped[str] = mapped_column(String(5))            # local HH:MM
