@@ -8,7 +8,17 @@ FastAPI service for monthly staff-salary and bill reminders. Money is stored as 
 docker compose up --build
 ```
 
-Compose starts PostgreSQL, Redis, the Alembic migration job, the API, a separate scheduler, a worker, and MailHog. API docs are at `http://localhost:8000/docs`; MailHog is at `http://localhost:8025`. The Compose JWT secret is for local development only.
+Compose starts PostgreSQL, Redis, the Alembic migration job, the API, a worker, and MailHog. Set `POSTGRES_PASSWORD`, `DATABASE_URL`, `JWT_SECRET`, and `ADMIN_TOKEN` in your shell before starting Compose; compose files have no credential defaults. `SCHEDULER_ENABLED` defaults to `0`; set it to `1` only for local in-process polling. In production Cloud Scheduler calls the protected tick endpoint. API docs are at `http://localhost:8000/docs`; MailHog is at `http://localhost:8025`.
+
+PowerShell setup for local Compose (generates credentials in the current shell and does not write them into the repo):
+
+```powershell
+$env:POSTGRES_PASSWORD = (python -c "import secrets; print(secrets.token_hex(24))")
+$env:DATABASE_URL = "postgresql+psycopg://reminders:$($env:POSTGRES_PASSWORD)@db/reminders"
+$env:JWT_SECRET = (python -c "import secrets; print(secrets.token_hex(32))")
+$env:ADMIN_TOKEN = (python -c "import secrets; print(secrets.token_hex(32))")
+docker compose up --build
+```
 
 Create an account and use its bearer token for reminder APIs:
 
@@ -28,9 +38,11 @@ Email channel reminders need `notification_email`; absent or failed SMTP deliver
 
 Install dependencies, configure a database URL, run migrations, and start the API:
 
-```sh
+```powershell
 python -m pip install -r requirements.txt
 $env:DATABASE_URL = 'sqlite:///./reminders.db' # PowerShell; use export DATABASE_URL=... in bash
+$env:JWT_SECRET = (python -c "import secrets; print(secrets.token_hex(32))")
+$env:ADMIN_TOKEN = (python -c "import secrets; print(secrets.token_hex(32))")
 alembic upgrade head
 uvicorn app.main:app --reload
 ```
@@ -42,13 +54,19 @@ ruff check app tests migrations
 pytest -q
 ```
 
+Run the suite against a real Postgres service with Compose (includes the concurrent scheduler/worker test):
+
+```sh
+docker compose --profile test run --rm tests
+```
+
 ## API and safeguards
 
 - `POST /v1/auth/signup`, `POST /v1/auth/login`: development password signup/login returning one-hour HMAC JWTs.
 - `POST/GET /v1/reminders`, `GET/PATCH/DELETE /v1/reminders/{id}`: scoped CRUD; patch requires a version and uses optimistic locking; delete is soft.
 - `POST /v1/reminders/{id}/pause`, `/resume`, `/mark-paid`: lifecycle and payment tracking.
 - `GET /v1/dashboard/upcoming?days=30`: upcoming totals, cached in Redis for 30 seconds and invalidated by writes.
-- `GET /healthz`, `GET /docs`; `POST /admin/tick`, `POST /admin/work` are local helpers.
+- `GET /healthz`, `GET /metrics`, `GET /docs`; `POST /admin/tick`, `POST /admin/work` require `X-Admin-Token`.
 - Validation covers reminder kind, positive integer minor amount, currency, month day, 24-hour local time, advance window, IANA timezone, and email shape. Errors use `{ "error": { "code", "message", "fields" } }`.
 - Duplicate create requests can use `Idempotency-Key`. Reminder ownership always comes from JWT `sub`; missing, invalid, or expired tokens are rejected.
 - A per-user Redis token bucket starts at 60 requests and refills at one token per second. Local runs use an in-memory fallback.
@@ -61,6 +79,6 @@ For a million users, keep API, scheduler, and worker replicas separate; partitio
 
 ## Built and deliberately out of scope
 
-Built: SQLAlchemy models, initial Alembic migration, Postgres partial active-fire index, Redis queue/cache/rate limiter, JWT signup/login, Console/SMTP/Push-stub notifiers, retries and DLQ, one-day nudge, API tests, and GitHub Actions lint/test/container-build workflow.
+Built: SQLAlchemy models, initial Alembic migration, Postgres partial active-fire index, Redis queue/cache/rate limiter, JWT signup/login, Console/SMTP/Push-stub notifiers, retries and DLQ, one-day nudge, request IDs and JSON logs, Prometheus text metrics at `/metrics`, API tests, and GitHub Actions lint/test/container-build workflow. See [DEPLOY.md](DEPLOY.md) for a Cloud Run/Cloud SQL/Memorystore/Cloud Scheduler runbook. Its commands have not been executed.
 
-Not included: real email verification, password recovery or JWT refresh/rotation, managed identity provider, provider-grade push delivery, production secret management, Kubernetes/Helm and HPA, Grafana/Prometheus deployment, measured load-test results, multi-replica Postgres concurrency run, or the optional Anthropic parsing endpoint. Admin helper endpoints also need production authorization. Do not describe the current setup as load-tested or production-hardened.
+Not included: real email verification, password recovery or JWT refresh/rotation, managed identity provider, provider-grade push delivery, Kubernetes/Helm and HPA, Grafana deployment, measured load-test results, a completed Postgres concurrency run, or the optional Anthropic parsing endpoint. The admin endpoints use a shared token; restrict access to the Scheduler job configuration and rotate that token. Do not describe the current setup as load-tested or production-hardened.
