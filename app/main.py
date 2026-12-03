@@ -15,7 +15,7 @@ from sqlalchemy import (BigInteger, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from app.queueing import get_queue
-from app.notifiers import configured_notifier
+from app.notifiers import ConsoleNotifier, configured_notifier
 from app.cache import cache_delete_prefix, cache_get, cache_set, consume_user_token
 from app.observability import RequestIdMiddleware, increment, render_metrics, set_scheduler_lag
 
@@ -415,11 +415,22 @@ def check_password(password: str, encoded: str) -> bool:
     return hmac.compare_digest(hash_password(password, salt).split(".", 1)[1], digest)
 
 
+def max_users() -> int:
+    try:
+        return max(1, int(os.getenv("MAX_USERS", "200")))
+    except ValueError:
+        return 200
+
+
 @app.post("/v1/auth/signup", status_code=201)
 def signup(body: AuthInput, db: Session = Depends(get_db)):
     jwt_secret()
     if db.get(UserAccount, body.user_id):
         raise HTTPException(409, "User already exists", headers={"X-Code": "USER_EXISTS"})
+    if db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(81423017)"))
+    if db.scalar(select(func.count()).select_from(UserAccount)) >= max_users():
+        raise HTTPException(409, f"Demo user limit of {max_users()} reached", headers={"X-Code": "USER_LIMIT_REACHED"})
     db.add(UserAccount(user_id=body.user_id, password_hash=hash_password(body.password)))
     db.commit()
     return {"access_token": issue_token(body.user_id), "token_type": "bearer"}
@@ -439,6 +450,11 @@ def owned(db: Session, uid: str, rid: int) -> Reminder:
     if not r or r.user_id != uid or r.status == "DELETED":
         raise HTTPException(404, "Reminder not found", headers={"X-Code": "NOT_FOUND"})  # 404 also hides others' ids
     return r
+
+
+def require_demo_mode() -> None:
+    if os.getenv("DEMO_MODE") != "1":
+        raise HTTPException(404, "Not found", headers={"X-Code": "NOT_FOUND"})
 
 
 @app.post("/v1/reminders", status_code=201)
@@ -463,6 +479,58 @@ def create(body: ReminderIn, uid: str = Depends(user_id), db: Session = Depends(
     return out(r)
 
 
+@app.post("/v1/reminders/{rid}/test-fire")
+def test_fire(rid: int, _: None = Depends(require_demo_mode), uid: str = Depends(user_id),
+              db: Session = Depends(get_db)):
+    reminder = db.scalar(select(Reminder).where(Reminder.id == rid).with_for_update())
+    if not reminder or reminder.user_id != uid or reminder.status == "DELETED":
+        raise HTTPException(404, "Reminder not found", headers={"X-Code": "NOT_FOUND"})
+    if not consume_user_token(uid, capacity=10, refill_per_second=1 / 60, namespace="test-fire"):
+        raise HTTPException(429, "Demo test-fire limit is 10 per minute", headers={"X-Code": "RATE_LIMITED"})
+    event = db.scalar(select(ReminderEvent).where(
+        ReminderEvent.reminder_id == rid, ReminderEvent.due_date == reminder.next_due_date))
+    if event and event.status == "SENT":
+        return {"id": event.id, "reminder_id": rid, "due_date": event.due_date, "status": event.status}
+    if event is None:
+        event = ReminderEvent(reminder_id=rid, due_date=reminder.next_due_date, status="QUEUED", attempts=0)
+        db.add(event)
+        db.flush()
+    ConsoleNotifier().send(reminder, event.due_date)
+    event.status, event.attempts, event.sent_at = "SENT", event.attempts + 1, utcnow()
+    event.followup_due_at = event.sent_at + dt.timedelta(days=1)
+    db.commit()
+    increment("notifications_sent_total")
+    return {"id": event.id, "reminder_id": rid, "due_date": event.due_date, "status": event.status}
+
+
+@app.post("/v1/demo/seed")
+def seed_demo(_: None = Depends(require_demo_mode), uid: str = Depends(user_id), db: Session = Depends(get_db)):
+    samples = [
+        {"type": "SALARY", "title": "Cook salary", "payee_name": "Raju", "amount_minor": 1200000, "day_of_month": 5},
+        {"type": "SALARY", "title": "Cleaner salary", "payee_name": "Meena", "amount_minor": 800000, "day_of_month": 7},
+        {"type": "SALARY", "title": "Driver salary", "payee_name": "Suresh", "amount_minor": 1500000, "day_of_month": 10},
+        {"type": "SALARY", "title": "Dog-walker salary", "payee_name": "Anil", "amount_minor": 500000, "day_of_month": 12},
+        {"type": "BILL", "title": "Rent", "amount_minor": 2500000, "day_of_month": 1, "advance_days": 2},
+        {"type": "BILL", "title": "Electricity", "amount_minor": 350000, "day_of_month": 15, "advance_days": 3},
+    ]
+    db.scalar(select(UserAccount).where(UserAccount.user_id == uid).with_for_update())
+    existing = {(r.type, r.title): r for r in db.scalars(select(Reminder).where(
+        Reminder.user_id == uid, Reminder.status != "DELETED"))}
+    missing = [sample for sample in samples if (sample["type"], sample["title"]) not in existing]
+    if len(existing) + len(missing) > MAX_REMINDERS_PER_USER:
+        raise HTTPException(409, f"Limit of {MAX_REMINDERS_PER_USER} reminders reached", headers={"X-Code": "LIMIT_REACHED"})
+    for sample in missing:
+        body = ReminderIn(**sample)
+        reminder = Reminder(user_id=uid, **body.model_dump())
+        reminder.next_fire_at, reminder.next_due_date = compute_next(
+            reminder.day_of_month, reminder.remind_time, reminder.advance_days, reminder.timezone, utcnow())
+        db.add(reminder)
+        existing[(reminder.type, reminder.title)] = reminder
+    db.commit()
+    cache_delete_prefix(f"dashboard:{uid}:")
+    return {"items": [out(existing[(s["type"], s["title"])]) for s in samples]}
+
+
 @app.get("/v1/reminders")
 def list_(uid: str = Depends(user_id), db: Session = Depends(get_db),
           type: Optional[Literal["SALARY", "BILL"]] = None,
@@ -485,6 +553,15 @@ def get_one(rid: int, uid: str = Depends(user_id), db: Session = Depends(get_db)
     evs = db.scalars(select(ReminderEvent).where(ReminderEvent.reminder_id == rid)
                      .order_by(ReminderEvent.due_date.desc()).limit(6))
     return {**out(r), "recent_events": [{"due_date": e.due_date, "status": e.status} for e in evs]}
+
+
+@app.get("/v1/reminders/{rid}/events")
+def list_events(rid: int, uid: str = Depends(user_id), db: Session = Depends(get_db)):
+    owned(db, uid, rid)
+    rows = db.scalars(select(ReminderEvent).where(ReminderEvent.reminder_id == rid)
+                      .order_by(ReminderEvent.due_date.desc()))
+    return {"items": [{"id": e.id, "due_date": e.due_date, "status": e.status,
+                       "attempts": e.attempts, "sent_at": e.sent_at, "paid_at": e.paid_at} for e in rows]}
 
 
 @app.patch("/v1/reminders/{rid}")

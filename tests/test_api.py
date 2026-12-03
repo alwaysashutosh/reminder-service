@@ -115,6 +115,54 @@ def test_friendly_root_and_swagger_auth_description(c):
     assert schema["components"]["securitySchemes"]["HTTPBearer"]["type"] == "http"
 
 
+def test_demo_endpoints_are_hidden_when_disabled(c, monkeypatch):
+    monkeypatch.delenv("DEMO_MODE", raising=False)
+    r = c.post("/v1/reminders", json=BODY, headers=H).json()
+    assert c.post(f"/v1/reminders/{r['id']}/test-fire", headers=H).status_code == 404
+    assert c.post("/v1/demo/seed", headers=H).status_code == 404
+
+
+def test_demo_seed_is_idempotent_and_test_fire_is_visible(c, monkeypatch):
+    monkeypatch.setenv("DEMO_MODE", "1")
+    first = c.post("/v1/demo/seed", headers=H)
+    second = c.post("/v1/demo/seed", headers=H)
+    assert first.status_code == second.status_code == 200
+    assert len(first.json()["items"]) == len(second.json()["items"]) == 6
+    rows = c.get("/v1/reminders", headers=H).json()["items"]
+    assert len(rows) == 6
+    reminder = rows[0]
+    fired = c.post(f"/v1/reminders/{reminder['id']}/test-fire", headers=H)
+    assert fired.status_code == 200 and fired.json()["status"] == "SENT"
+    events = c.get(f"/v1/reminders/{reminder['id']}/events", headers=H).json()["items"]
+    assert len(events) == 1 and events[0]["status"] == "SENT"
+    assert c.post(f"/v1/reminders/{reminder['id']}/test-fire", headers=H).json()["id"] == fired.json()["id"]
+    assert len(main.NOTIFIER.outbox) == 0  # demo fires use the console notifier directly
+
+
+def test_test_fire_is_owner_scoped_and_rate_limited(c, monkeypatch):
+    monkeypatch.setenv("DEMO_MODE", "1")
+    reminder = c.post("/v1/reminders", json=BODY, headers=H).json()
+    other = c.post("/v1/auth/signup", json={"user_id": "fire-other", "password": "test-password"}).json()
+    other_h = {"Authorization": "Bearer " + other["access_token"]}
+    assert c.post(f"/v1/reminders/{reminder['id']}/test-fire", headers=other_h).status_code == 404
+    rate_user = c.post("/v1/auth/signup", json={"user_id": "fire-rate", "password": "test-password"}).json()
+    rate_h = {"Authorization": "Bearer " + rate_user["access_token"]}
+    own = c.post("/v1/reminders", json=BODY, headers=rate_h).json()
+    statuses = [c.post(f"/v1/reminders/{own['id']}/test-fire", headers=rate_h).status_code for _ in range(11)]
+    assert statuses[:10] == [200] * 10
+    assert statuses[-1] == 429
+
+
+def test_signup_and_reminder_caps_are_clear(c, monkeypatch):
+    monkeypatch.setenv("MAX_USERS", "1")
+    response = c.post("/v1/auth/signup", json={"user_id": "over-cap", "password": "test-password"})
+    assert response.status_code == 409 and response.json()["error"]["code"] == "USER_LIMIT_REACHED"
+    monkeypatch.setattr(main, "MAX_REMINDERS_PER_USER", 1)
+    assert c.post("/v1/reminders", json=BODY, headers=H).status_code == 201
+    limited = c.post("/v1/reminders", json={**BODY, "title": "Another"}, headers=H)
+    assert limited.status_code == 409 and limited.json()["error"]["code"] == "LIMIT_REACHED"
+
+
 @pytest.mark.skipif(engine.dialect.name != "postgresql", reason="requires TEST_DATABASE_URL pointing to Postgres")
 def test_concurrent_postgres_ticks_and_workers_send_once(c):
     import threading
