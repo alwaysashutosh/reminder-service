@@ -7,7 +7,8 @@ from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import (BigInteger, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint,
                         create_engine, func, select, text)
@@ -344,8 +345,19 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Monthly Reminder Service", lifespan=lifespan)
+app = FastAPI(
+    title="Monthly Payment Reminder Demo",
+    description=("Monthly reminders for staff salaries and household bills.\n"
+                 "Sign up or log in, then use Swagger Authorize with the returned JWT bearer token; X-User-Id is not trusted."),
+    lifespan=lifespan,
+)
 app.add_middleware(RequestIdMiddleware)
+bearer = HTTPBearer(auto_error=False)
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    return RedirectResponse("/docs")
 
 
 def err(status, code, message, fields=None):
@@ -369,10 +381,10 @@ def get_db():
         yield db
 
 
-def user_id(authorization: Optional[str] = Header(None)) -> str:
-    if not authorization or not authorization.startswith("Bearer "):
+def user_id(credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer)) -> str:
+    if not credentials or credentials.scheme.lower() != "bearer":
         raise HTTPException(401, "Bearer token required", headers={"X-Code": "UNAUTHORIZED"})
-    uid = verify_token(authorization[7:])
+    uid = verify_token(credentials.credentials)
     if not consume_user_token(uid):
         raise HTTPException(429, "Rate limit exceeded", headers={"X-Code": "RATE_LIMITED"})
     return uid

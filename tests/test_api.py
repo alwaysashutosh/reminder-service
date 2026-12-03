@@ -105,6 +105,16 @@ def test_request_id_and_metrics_endpoint(c):
     assert "reminder_queue_depth" in metrics.text
 
 
+def test_friendly_root_and_swagger_auth_description(c):
+    root = c.get("/", follow_redirects=False)
+    assert root.status_code == 307 and root.headers["location"] == "/docs"
+    schema = c.get("/openapi.json").json()
+    assert schema["info"]["title"] == "Monthly Payment Reminder Demo"
+    description = schema["info"]["description"]
+    assert "JWT bearer token" in description and "X-User-Id is not trusted" in description
+    assert schema["components"]["securitySchemes"]["HTTPBearer"]["type"] == "http"
+
+
 @pytest.mark.skipif(engine.dialect.name != "postgresql", reason="requires TEST_DATABASE_URL pointing to Postgres")
 def test_concurrent_postgres_ticks_and_workers_send_once(c):
     import threading
