@@ -4,7 +4,7 @@ import os
 import time
 from threading import Lock
 
-_memory = {}
+_rate_memory = {}
 _lock = Lock()
 _redis = None
 
@@ -25,12 +25,9 @@ def cache_get(key: str):
     if client:
         value = client.get("cache:" + key)
         return json.loads(value) if value else None
-    with _lock:
-        item = _memory.get(key)
-        if not item or item[0] <= time.time():
-            _memory.pop(key, None)
-            return None
-        return item[1]
+    # The dashboard cache is deliberately disabled without Redis. The local
+    # process limiter below remains available as a best-effort dev fallback.
+    return None
 
 
 def cache_set(key: str, value, ttl: int = 30):
@@ -38,8 +35,8 @@ def cache_set(key: str, value, ttl: int = 30):
     if client:
         client.setex("cache:" + key, ttl, json.dumps(value, default=str))
         return
-    with _lock:
-        _memory[key] = (time.time() + ttl, value)
+    # No shared cache backend is configured.
+    return None
 
 
 def cache_delete_prefix(prefix: str):
@@ -49,10 +46,7 @@ def cache_delete_prefix(prefix: str):
         if keys:
             client.delete(*keys)
         return
-    with _lock:
-        for key in list(_memory):
-            if key.startswith(prefix):
-                _memory.pop(key, None)
+    return None
 
 
 _TOKEN_BUCKET = """
@@ -67,17 +61,18 @@ return 1
 """
 
 
-def consume_user_token(user_id: str, capacity: int = 60, refill_per_second: float = 1.0) -> bool:
+def consume_user_token(user_id: str, capacity: int = 60, refill_per_second: float = 1.0,
+                       namespace: str = "default") -> bool:
     now = time.time()
     client = _client()
     if client:
-        return bool(client.eval(_TOKEN_BUCKET, 1, "rate:" + user_id, capacity, refill_per_second, now))
-    key = "rate:" + user_id
+        return bool(client.eval(_TOKEN_BUCKET, 1, f"rate:{namespace}:{user_id}", capacity, refill_per_second, now))
+    key = f"rate:{namespace}:{user_id}"
     with _lock:
-        tokens, updated = _memory.get(key, (capacity, now))
+        tokens, updated = _rate_memory.get(key, (capacity, now))
         tokens = min(capacity, tokens + max(0, now - updated) * refill_per_second)
         if tokens < 1:
-            _memory[key] = (tokens, now)
+            _rate_memory[key] = (tokens, now)
             return False
-        _memory[key] = (tokens - 1, now)
+        _rate_memory[key] = (tokens - 1, now)
         return True

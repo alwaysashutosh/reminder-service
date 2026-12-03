@@ -68,7 +68,7 @@ def test_dashboard_cache_invalidates_on_reminder_write(c):
 def test_cache_ttl_and_token_bucket():
     cache_delete_prefix("test-cache:")
     cache_set("test-cache:item", {"value": 1}, ttl=1)
-    assert cache_get("test-cache:item") == {"value": 1}
+    assert cache_get("test-cache:item") is None  # cache is skipped without Redis
     assert consume_user_token("bucket-test", capacity=2, refill_per_second=0)
     assert consume_user_token("bucket-test", capacity=2, refill_per_second=0)
     assert not consume_user_token("bucket-test", capacity=2, refill_per_second=0)
@@ -177,8 +177,7 @@ def test_scheduler_fires_once_and_advances(c):
         assert tick(db, now=due_at + dt.timedelta(minutes=2)) == 0   # no double send
         assert db.get(main.Reminder, rid).next_fire_at > due_at       # moved to next month
         ev = db.scalar(__import__("sqlalchemy").select(main.ReminderEvent))
-        assert ev.status == "QUEUED" and ev.attempts == 0
-        assert worker_pass(db, now=due_at + dt.timedelta(minutes=1))["sent"] == 1
+        assert ev.status == "SENT" and ev.attempts == 1
         assert ev.status == "SENT" and ev.attempts == 1
         assert worker_pass(db, now=due_at + dt.timedelta(hours=23))["followup_sent"] == 0
         assert worker_pass(db, now=due_at + dt.timedelta(days=1, minutes=1))["followup_sent"] == 1
@@ -202,24 +201,22 @@ def test_paid_event_does_not_get_followup(c):
 
 def test_worker_retries_then_dead_letters(c, monkeypatch):
     rid = c.post("/v1/reminders", json=BODY, headers=H).json()["id"]
+    def fail_send(*_):
+        raise RuntimeError("temporary provider failure")
+    monkeypatch.setattr(main.NOTIFIER, "send", fail_send)
     with SessionLocal() as db:
         r = db.get(main.Reminder, rid)
         due_at = r.next_fire_at
         assert tick(db, now=due_at + dt.timedelta(minutes=1)) == 1
         ev = db.scalar(__import__("sqlalchemy").select(main.ReminderEvent))
-        def fail_send(*_):
-            raise RuntimeError("temporary provider failure")
-        monkeypatch.setattr(main.NOTIFIER, "send", fail_send)
         now = due_at + dt.timedelta(minutes=1)
-        for attempt in range(1, main.MAX_DELIVERY_ATTEMPTS + 1):
-            if attempt > 1:
-                ev.queued = False
-                ev.next_attempt_at = now
-                db.commit()
-                main.publish_pending_events(db)
+        assert ev.attempts == 1 and ev.status == "QUEUED"
+        for attempt in range(2, main.MAX_DELIVERY_ATTEMPTS + 1):
+            ev.next_attempt_at = now
+            db.commit()
             outcome = worker_pass(db, now=now)
             expected = "failed" if attempt == main.MAX_DELIVERY_ATTEMPTS else "retry"
             assert outcome[expected] == 1
-            now += dt.timedelta(seconds=2 ** (attempt + 1))
+            now += dt.timedelta(seconds=2 ** attempt)
         assert ev.status == "FAILED" and ev.attempts == main.MAX_DELIVERY_ATTEMPTS
     assert list(get_queue().dead) == [ev.id]

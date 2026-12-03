@@ -165,6 +165,10 @@ def tick(db: Session, now: Optional[dt.datetime] = None, batch: int = 500) -> in
     for uid in changed_users:
         cache_delete_prefix(f"dashboard:{uid}:")
     publish_pending_events(db)
+    # Cloud Run demo mode has no worker service. Without Redis, process the
+    # durable DB-backed queue in this request so Cloud Scheduler can deliver.
+    if not os.getenv("REDIS_URL"):
+        worker_pass(db, now=now, limit=batch)
     return fired
 
 
