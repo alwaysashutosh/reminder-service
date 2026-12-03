@@ -9,8 +9,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PYTHONPATH: .
-      DATABASE_URL: sqlite:///./ci.db
-      JWT_SECRET: ci-test-secret
+      POSTGRES_USER: reminders
+      POSTGRES_PASSWORD: ci-only-password
+      DATABASE_URL: postgresql+psycopg://reminders:ci-only-password@test-db/reminders_test
+      JWT_SECRET: ci-only-jwt-secret
+      ADMIN_TOKEN: ci-only-admin-token
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,5 +22,8 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: ruff check app tests migrations
-      - run: pytest -q
+      - run: docker compose --profile test run --build --rm test-migrate
+      - run: docker compose --profile test run --build --rm tests
       - run: docker build -t monthly-reminder-service:${{ github.sha }} .
+      - if: always()
+        run: docker compose --profile test down -v

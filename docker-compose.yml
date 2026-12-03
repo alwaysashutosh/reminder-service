@@ -65,6 +65,7 @@ services:
     command: ["pytest", "-q"]
     environment:
       PYTHONPATH: .
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-reminders}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environment}@test-db/reminders_test
       TEST_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-reminders}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environment}@test-db/reminders_test
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in environment}
     depends_on:

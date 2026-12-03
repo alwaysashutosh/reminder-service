@@ -35,6 +35,8 @@ ensure_secret() {
     secret_value=$2
     if ! has_resource "secrets describe" secrets describe "$secret_name" --project="$PROJECT_ID"; then
         gcloud_call "secrets create" secrets create "$secret_name" --replication-policy=automatic --project="$PROJECT_ID" >/dev/null
+    fi
+    if ! has_resource "secrets versions access" secrets versions access latest --secret="$secret_name" --project="$PROJECT_ID"; then
         printf '%s' "$secret_value" | gcloud_call "secrets versions add" secrets versions add "$secret_name" --data-file=- --project="$PROJECT_ID" >/dev/null
     fi
 }

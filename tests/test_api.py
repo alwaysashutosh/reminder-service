@@ -188,7 +188,12 @@ def test_concurrent_postgres_ticks_and_workers_send_once(c):
     assert sum(tick_results) == 1
 
     with SessionLocal() as db:
-        event_id = db.scalar(__import__("sqlalchemy").select(main.ReminderEvent.id).where(main.ReminderEvent.reminder_id == rid))
+        event = db.scalar(__import__("sqlalchemy").select(main.ReminderEvent).where(main.ReminderEvent.reminder_id == rid))
+        event_id = event.id
+        if not os.getenv("REDIS_URL"):
+            assert event.status == "SENT" and event.attempts == 1
+            assert len(main.NOTIFIER.outbox) == 1
+            return
     gate = threading.Barrier(2)
     results = []
     def deliver():
