@@ -3,6 +3,7 @@ WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app app
+COPY tests tests
 COPY migrations migrations
 COPY alembic.ini .
 RUN groupadd --system reminder && useradd --system --gid reminder --home-dir /srv reminder \
