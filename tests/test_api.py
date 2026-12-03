@@ -50,6 +50,13 @@ def test_jwt_login_and_reject_bad_token(c):
     assert c.get("/v1/reminders").status_code == 401
 
 
+def test_auth_closed_without_jwt_secret(c, monkeypatch):
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    response = c.post("/v1/auth/signup", json={"user_id": "secret-missing", "password": "test-password"})
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "AUTH_NOT_CONFIGURED"
+
+
 def test_dashboard_cache_invalidates_on_reminder_write(c):
     first = c.get("/v1/dashboard/upcoming?days=366", headers=H).json()
     assert first["items"] == []
